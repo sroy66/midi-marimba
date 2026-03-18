@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MIDI Marimba Monitor</title>
+  <style>
+    /* ---- reset & base ---- */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: #0d1117;
+      color: #c9d1d9;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ---- header ---- */
+    header {
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+      padding: 1rem 1.5rem;
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+    }
+    header h1 { font-size: 1.25rem; font-weight: 600; }
+    #status-dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: #3fb950;
+      flex-shrink: 0;
+      transition: background 0.3s;
+    }
+    #status-dot.disconnected { background: #f85149; }
+    #status-label { font-size: 0.8rem; color: #8b949e; }
+
+    /* ---- main layout ---- */
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 320px;
+      grid-template-rows: auto 1fr;
+      gap: 1rem;
+      padding: 1rem 1.5rem;
+      max-width: 1400px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    /* ---- piano / note visualiser ---- */
+    section.piano-section {
+      grid-column: 1 / -1;
+    }
+    .piano-wrap {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 1rem;
+    }
+    .piano-wrap h2 { font-size: 0.85rem; color: #8b949e; margin-bottom: 0.75rem; }
+    .piano {
+      display: flex;
+      gap: 3px;
+      align-items: flex-end;
+      overflow-x: auto;
+      padding-bottom: 0.25rem;
+    }
+    .key {
+      flex-shrink: 0;
+      width: 36px;
+      height: 120px;
+      border-radius: 0 0 6px 6px;
+      border: 1px solid #30363d;
+      background: #21262d;
+      position: relative;
+      cursor: default;
+      transition: background 0.1s, transform 0.05s;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 6px;
+    }
+    .key.sharp {
+      width: 24px;
+      height: 76px;
+      background: #161b22;
+      border-color: #484f58;
+      margin: 0 -12px;
+      z-index: 1;
+    }
+    .key .label {
+      font-size: 0.55rem;
+      color: #8b949e;
+      writing-mode: vertical-lr;
+      text-orientation: mixed;
+      transform: rotate(180deg);
+      white-space: nowrap;
+    }
+    .key.sharp .label { display: none; }
+    .key.active {
+      background: #3fb950 !important;
+      transform: scaleY(0.97);
+    }
+    .key.sharp.active { background: #238636 !important; }
+
+    /* ---- event log ---- */
+    section.log-section {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 1rem;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .log-section h2 { font-size: 0.85rem; color: #8b949e; margin-bottom: 0.5rem; }
+    #event-log {
+      flex: 1;
+      overflow-y: auto;
+      font-family: "Consolas", "Fira Mono", monospace;
+      font-size: 0.78rem;
+      line-height: 1.6;
+    }
+    .log-entry {
+      display: grid;
+      grid-template-columns: 60px 70px 50px 50px 1fr;
+      gap: 0.5rem;
+      padding: 2px 4px;
+      border-radius: 4px;
+    }
+    .log-entry:nth-child(odd) { background: #0d1117; }
+    .log-entry .ts { color: #484f58; }
+    .log-entry .type { font-weight: 600; }
+    .log-entry.on  .type { color: #3fb950; }
+    .log-entry.off .type { color: #f85149; }
+    .log-entry.info .type { color: #58a6ff; }
+    .log-entry.info { grid-template-columns: 60px 1fr; }
+
+    /* ---- stats panel ---- */
+    section.stats-section {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 1rem;
+    }
+    .stats-section h2 { font-size: 0.85rem; color: #8b949e; margin-bottom: 0.75rem; }
+    .stat { margin-bottom: 0.75rem; }
+    .stat label { font-size: 0.78rem; color: #8b949e; display: block; margin-bottom: 2px; }
+    .stat .value { font-size: 1.4rem; font-weight: 700; color: #e6edf3; }
+
+    /* ---- controls ---- */
+    .controls {
+      display: flex;
+      gap: 0.5rem;
+      margin-top: 0.5rem;
+    }
+    button {
+      background: #21262d;
+      color: #c9d1d9;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      padding: 0.35rem 0.75rem;
+      font-size: 0.8rem;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    button:hover { background: #30363d; }
+
+    @media (max-width: 700px) {
+      main { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <div id="status-dot" class="disconnected"></div>
+  <h1>🎵 MIDI Marimba Monitor</h1>
+  <span id="status-label">Connecting…</span>
+</header>
+
+<main>
+  <!-- Piano visualiser -->
+  <section class="piano-section">
+    <div class="piano-wrap">
+      <h2>25-Channel Keyboard Visualiser (MIDI notes 60 – 84 &nbsp;·&nbsp; C4 – C6)</h2>
+      <div class="piano" id="piano"></div>
+    </div>
+  </section>
+
+  <!-- Live event log -->
+  <section class="log-section">
+    <h2>Event Log</h2>
+    <div id="event-log"></div>
+    <div class="controls">
+      <button id="btn-clear">Clear</button>
+      <button id="btn-pause">Pause</button>
+    </div>
+  </section>
+
+  <!-- Stats -->
+  <section class="stats-section">
+    <h2>Statistics</h2>
+    <div class="stat">
+      <label>Total notes triggered</label>
+      <div class="value" id="stat-total">0</div>
+    </div>
+    <div class="stat">
+      <label>Last note</label>
+      <div class="value" id="stat-last">–</div>
+    </div>
+    <div class="stat">
+      <label>Last velocity</label>
+      <div class="value" id="stat-vel">–</div>
+    </div>
+    <div class="stat">
+      <label>MIDI channel</label>
+      <div class="value" id="stat-ch">–</div>
+    </div>
+  </section>
+</main>
+
+<script>
+  /* ------------------------------------------------------------------
+   * Piano keyboard builder
+   * Notes: 60 (C4) through 84 (C6) – 25 notes, matches firmware
+   * ------------------------------------------------------------------ */
+  const NOTE_NAMES  = ["C","C#","D","D#","E","F","F#","G","G#","A","A#","B"];
+  const SHARP_NOTES = new Set([1, 3, 6, 8, 10]); // indices within octave
+
+  function noteName(n) {
+    const oct = Math.floor(n / 12) - 1;
+    return NOTE_NAMES[n % 12] + oct;
+  }
+
+  const pianoEl = document.getElementById("piano");
+  const keyMap  = {};   // note number → DOM element
+
+  for (let note = 60; note <= 84; note++) {
+    const isSharp = SHARP_NOTES.has(note % 12);
+    const key = document.createElement("div");
+    key.className = "key" + (isSharp ? " sharp" : "");
+    key.dataset.note = note;
+    if (!isSharp) {
+      const lbl = document.createElement("span");
+      lbl.className = "label";
+      lbl.textContent = noteName(note);
+      key.appendChild(lbl);
+    }
+    pianoEl.appendChild(key);
+    keyMap[note] = key;
+  }
+
+  /* ------------------------------------------------------------------
+   * Stats & log
+   * ------------------------------------------------------------------ */
+  let totalNotes  = 0;
+  let paused      = false;
+  const logEl     = document.getElementById("event-log");
+
+  document.getElementById("btn-clear").addEventListener("click", () => {
+    logEl.innerHTML = "";
+    totalNotes = 0;
+    document.getElementById("stat-total").textContent = 0;
+  });
+
+  document.getElementById("btn-pause").addEventListener("click", function () {
+    paused = !paused;
+    this.textContent = paused ? "Resume" : "Pause";
+  });
+
+  function flashKey(note, durationMs) {
+    const key = keyMap[note];
+    if (!key) return;
+    key.classList.add("active");
+    setTimeout(() => key.classList.remove("active"), durationMs || 200);
+  }
+
+  function addLogEntry(ev) {
+    if (paused) return;
+    const row = document.createElement("div");
+
+    if (ev.type === "INFO") {
+      row.className = "log-entry info";
+      row.innerHTML =
+        `<span class="ts">${ev.ts}</span>` +
+        `<span class="type">INFO &nbsp; ${escHtml(ev.message)}</span>`;
+    } else {
+      const cls = ev.type === "NOTE_ON" ? "on" : "off";
+      row.className = `log-entry ${cls}`;
+      row.innerHTML =
+        `<span class="ts">${ev.ts}</span>` +
+        `<span class="type">${ev.type}</span>` +
+        `<span>ch&nbsp;${ev.channel}</span>` +
+        `<span>${ev.note_name}</span>` +
+        `<span style="color:#8b949e">vel&nbsp;${ev.velocity}</span>`;
+    }
+
+    logEl.prepend(row);
+
+    // Trim to 300 visible entries
+    while (logEl.children.length > 300) logEl.lastElementChild.remove();
+  }
+
+  function escHtml(str) {
+    return str.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  }
+
+  function handleEvent(ev) {
+    addLogEntry(ev);
+    if (ev.type === "NOTE_ON") {
+      totalNotes++;
+      document.getElementById("stat-total").textContent = totalNotes;
+      document.getElementById("stat-last").textContent  = ev.note_name;
+      document.getElementById("stat-vel").textContent   = ev.velocity;
+      document.getElementById("stat-ch").textContent    = ev.channel;
+      flashKey(ev.note, 150);
+    }
+  }
+
+  /* ------------------------------------------------------------------
+   * Load recent history on page load
+   * ------------------------------------------------------------------ */
+  fetch("/events")
+    .then(r => r.json())
+    .then(history => {
+      // history is newest-first; reverse so oldest is prepended last (=top)
+      history.reverse().forEach(handleEvent);
+    })
+    .catch(() => {});
+
+  /* ------------------------------------------------------------------
+   * Server-sent events stream
+   * ------------------------------------------------------------------ */
+  const dotEl   = document.getElementById("status-dot");
+  const labelEl = document.getElementById("status-label");
+
+  function connect() {
+    const es = new EventSource("/stream");
+
+    es.onopen = () => {
+      dotEl.classList.remove("disconnected");
+      labelEl.textContent = "Connected";
+    };
+
+    es.onmessage = (e) => {
+      try {
+        handleEvent(JSON.parse(e.data));
+      } catch (_) {}
+    };
+
+    es.onerror = () => {
+      dotEl.classList.add("disconnected");
+      labelEl.textContent = "Reconnecting…";
+      es.close();
+      setTimeout(connect, 3000);
+    };
+  }
+
+  connect();
+</script>
+</body>
+</html>
